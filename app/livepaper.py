@@ -67,7 +67,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "5.7.4"
+APP_VERSION = "5.7.5"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -83,8 +83,10 @@ GALLERY_OWNER = "klimata"
 GALLERY_REPO = "test-wpp"
 GALLERY_BRANCH = "main"
 GALLERY_RAW = f"https://raw.githubusercontent.com/{GALLERY_OWNER}/{GALLERY_REPO}/{GALLERY_BRANCH}"
+ORIGINAL_GALLERY_RAW = "https://raw.githubusercontent.com/souzg2167-design/souza-store-wallpapers/main"
+GALLERY_FORK_DATE = "2026-12-24"  # itens anteriores ja vieram na copia inicial do repositorio
 ADMIN_PATH = APP_DIR / "admin.bin"
-GALLERY_REFRESH_MS = 20 * 60 * 1000
+GALLERY_REFRESH_MS = 5 * 60 * 1000
 USER_AGENT = b"SouzaPaper"
 VIDEO_EXT = {".mp4", ".webm", ".mkv", ".mov", ".avi", ".wmv", ".m4v"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"}
@@ -118,6 +120,35 @@ def kind_of(path: str):
     if ext in HTML_EXT:
         return "html"
     return None
+
+
+def merge_gallery_sources(results: dict) -> list:
+    """Usa os arquivos do repositorio original como fonte e inclui publicacoes novas do admin."""
+    combined = {}
+    original_files = results.get("files")
+    original_catalog = results.get("original")
+    original_available = original_files is not None or original_catalog is not None
+    for w in results.get("admin") or []:
+        if original_available and w.get("added", "") < GALLERY_FORK_DATE:
+            continue  # copia inicial: o repositorio original decide se ainda aparece
+        combined[w["id"]] = w
+    known_paths = {w["path"] for w in original_files} if original_files is not None else None
+    for w in original_catalog or []:
+        if known_paths is None or w["file"] in known_paths:
+            combined[w["id"]] = w
+    catalog_paths = {w["file"] for w in original_catalog or []}
+    for f in original_files or []:
+        path = f["path"]
+        if path in catalog_paths:
+            continue
+        name = Path(path).name
+        plain = name[:-4] if name.endswith(".spx") else name
+        wid = Path(plain).stem
+        combined[wid] = {"id": wid, "title": wid.replace("-", " "),
+                         "kind": kind_of(path), "file": path,
+                         "enc": int(name.endswith(".spx")), "size": f.get("size", 0),
+                         "thumb": f"thumbs/{wid}.jpg", "_source": "original"}
+    return list(combined.values())
 
 
 def app_icon() -> QIcon:
@@ -2410,6 +2441,10 @@ class GalleryPage(QWidget):
         if not item or not self.is_admin:
             return
         wid = item.data(Qt.UserRole)
+        if self.entries[wid].get("_source") == "original":
+            QMessageBox.information(self, APP_NAME,
+                                    "Este wallpaper vem do repositório original e não pode ser removido por este painel.")
+            return
         title = self.entries[wid].get("title", wid)
         if QMessageBox.question(self, APP_NAME, f"Remover \"{title}\" da galeria de TODOS os usuários?") != QMessageBox.Yes:
             return
@@ -2439,9 +2474,20 @@ class GalleryPage(QWidget):
         if self.fetching:
             return
         self.fetching = True
+        self._catalog_results = {}
         self.refresh_btn.setEnabled(False)
         if not silent:
             self.status.setText("Buscando wallpapers...")
+        original = self._request(f"{ORIGINAL_GALLERY_RAW}/catalog.json")
+        original.setAttribute(QNetworkRequest.CacheLoadControlAttribute, QNetworkRequest.AlwaysNetwork)
+        original_reply = self.net.get(original)
+        original_reply.finished.connect(lambda: self._on_catalog_source("original", original_reply))
+        directory = self._request(
+            "https://api.github.com/repos/souzg2167-design/souza-store-wallpapers/contents/wallpapers?ref=main")
+        directory.setRawHeader(b"Accept", b"application/vnd.github+json")
+        directory.setAttribute(QNetworkRequest.CacheLoadControlAttribute, QNetworkRequest.AlwaysNetwork)
+        directory_reply = self.net.get(directory)
+        directory_reply.finished.connect(lambda: self._on_catalog_source("files", directory_reply))
         if self.is_admin:
             # admin le pela API (sem o atraso de cache do raw), ja que acabou de publicar
             url = (f"https://api.github.com/repos/{GALLERY_OWNER}/{GALLERY_REPO}/contents/catalog.json"
@@ -2453,11 +2499,9 @@ class GalleryPage(QWidget):
             req = self._request(f"{GALLERY_RAW}/catalog.json")
         req.setAttribute(QNetworkRequest.CacheLoadControlAttribute, QNetworkRequest.AlwaysNetwork)
         reply = self.net.get(req)
-        reply.finished.connect(lambda: self._on_catalog(reply))
+        reply.finished.connect(lambda: self._on_catalog_source("admin", reply))
 
-    def _on_catalog(self, reply: QNetworkReply) -> None:
-        self.fetching = False
-        self.refresh_btn.setEnabled(True)
+    def _on_catalog_source(self, source: str, reply: QNetworkReply) -> None:
         data = bytes(reply.readAll())
         code = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)
         err = reply.error()
@@ -2465,15 +2509,33 @@ class GalleryPage(QWidget):
         walls = None
         if err == QNetworkReply.NoError and code == 200:
             try:
-                walls = [w for w in json.loads(data.decode("utf-8")).get("wallpapers", [])
-                         if isinstance(w, dict) and w.get("id") and w.get("file")]
-                GALLERY_CACHE.parent.mkdir(parents=True, exist_ok=True)
-                GALLERY_CACHE.write_text(json.dumps(walls), encoding="utf-8")
+                parsed = json.loads(data.decode("utf-8"))
+                if source == "files":
+                    walls = [w for w in parsed if isinstance(w, dict) and w.get("type") == "file"
+                             and w.get("path", "").startswith("wallpapers/") and kind_of(w.get("path", ""))]
+                else:
+                    walls = [w for w in parsed.get("wallpapers", [])
+                             if isinstance(w, dict) and w.get("id") and w.get("file")]
+                    for w in walls:
+                        w["_source"] = source
             except (ValueError, OSError, AttributeError) as exc:
-                log.error("Catalogo invalido: %s", exc)
+                log.error("Catalogo %s invalido: %s", source, exc)
                 walls = None
         else:
-            log.warning("Galeria indisponivel (HTTP %s, erro %s)", code, err)
+            log.warning("Galeria %s indisponivel (HTTP %s, erro %s)", source, code, err)
+        self._catalog_results[source] = walls
+        if len(self._catalog_results) < 3:
+            return
+        self.fetching = False
+        self.refresh_btn.setEnabled(True)
+        walls = (merge_gallery_sources(self._catalog_results)
+                 if any(v is not None for v in self._catalog_results.values()) else None)
+        if walls is not None:
+            try:
+                GALLERY_CACHE.parent.mkdir(parents=True, exist_ok=True)
+                GALLERY_CACHE.write_text(json.dumps(walls), encoding="utf-8")
+            except OSError as exc:
+                log.warning("Cache da galeria: %s", exc)
         if walls is None:
             try:
                 walls = json.loads(GALLERY_CACHE.read_text(encoding="utf-8"))
@@ -2482,6 +2544,10 @@ class GalleryPage(QWidget):
                 self.status.setText("Não foi possível abrir a galeria. Verifique a internet e clique em Atualizar.")
                 return
         self._populate(walls)
+
+    @staticmethod
+    def _raw_for_entry(entry: dict) -> str:
+        return ORIGINAL_GALLERY_RAW if entry.get("_source") == "original" else GALLERY_RAW
 
     def _populate(self, walls: list) -> None:
         current = self.grid.currentItem().data(Qt.UserRole) if self.grid.currentItem() else None
@@ -2523,7 +2589,7 @@ class GalleryPage(QWidget):
 
     def _thumb_file(self, wid: str) -> Path:
         w = self.entries[wid]
-        tag = hashlib.sha1(f"{w.get('thumb')}|{w.get('sha256', '')}".encode()).hexdigest()[:16]
+        tag = hashlib.sha1(f"{w.get('_source')}|{w.get('thumb')}|{w.get('sha256', '')}".encode()).hexdigest()[:16]
         return THUMB_DIR / f"g_{tag}.png"
 
     def _load_thumb(self, wid: str) -> None:
@@ -2537,7 +2603,7 @@ class GalleryPage(QWidget):
         if tf in self.thumb_reqs:
             return
         self.thumb_reqs.add(tf)
-        reply = self.net.get(self._request(f"{GALLERY_RAW}/{quote(rel)}"))
+        reply = self.net.get(self._request(f"{self._raw_for_entry(self.entries[wid])}/{quote(rel)}"))
         reply.finished.connect(lambda: self._on_thumb(wid, reply, tf))
 
     def _on_thumb(self, wid: str, reply: QNetworkReply, tf: Path) -> None:
@@ -2763,7 +2829,8 @@ class GalleryPage(QWidget):
         self.apply_btn.setEnabled(has)
         self.dl_btn.setEnabled(has)
         self.fav_btn.setEnabled(has)
-        self.del_btn.setVisible(has and self.is_admin)
+        self.del_btn.setVisible(bool(has and self.is_admin and
+                                     self.entries[item.data(Qt.UserRole)].get("_source") != "original"))
         if not has:
             self.preview.set_image(QPixmap())
             self.d_name.setText("Nenhum selecionado")
@@ -2841,7 +2908,7 @@ class GalleryPage(QWidget):
             QMessageBox.warning(self, APP_NAME, f"Não foi possível salvar: {exc}")
             return
         entry = self.entries[wid]
-        req = self._request(f"{GALLERY_RAW}/{quote(entry['file'])}")
+        req = self._request(f"{self._raw_for_entry(entry)}/{quote(entry['file'])}")
         req.setTransferTimeout(60000)
         reply = self.net.get(req)
         reply.setReadBufferSize(1 << 20)

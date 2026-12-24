@@ -67,7 +67,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "5.7.2"
+APP_VERSION = "5.7.3"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -271,9 +271,12 @@ def get_system_wallpaper() -> str:
     return buf.value
 
 
-def set_system_wallpaper(path: str) -> None:
+def set_system_wallpaper(path: str) -> bool:
     buf = ctypes.create_unicode_buffer(path or "")
-    user32.SystemParametersInfoW(0x0014, 0, buf, 0x03)
+    ok = bool(user32.SystemParametersInfoW(0x0014, 0, buf, 0x03))
+    if not ok:
+        log.error("Windows recusou o papel de parede: %s (erro %s)", path, ctypes.get_last_error())
+    return ok
 
 
 class MARGINS(ctypes.Structure):
@@ -705,9 +708,10 @@ class WallpaperManager(QObject):
         self.windows = {}
         self.monitors = []
         self.host = None
+        self._prepared_desktop = False
         self.manual_pause = False
         self.battery_paused = False
-        self.original_wallpaper = get_system_wallpaper()
+        self.original_wallpaper = config.data.get("original_system_wallpaper") or get_system_wallpaper()
         self._ticks = 0
         self.audio_watch = perf.AudioWatch()
         self.timer = QTimer(self)
@@ -731,13 +735,34 @@ class WallpaperManager(QObject):
     def rebuild(self) -> None:
         self._destroy_all()
         self.monitors = list_monitors()
-        self.host = find_desktop_host()
+        self.host = None
         for m in self.monitors:
             path = self.config.data["assignments"].get(m["device"])
             if path:
-                self._create(m, path)
-        log.info("%d monitor(es), %d wallpaper(s) ativo(s).", len(self.monitors), len(self.windows))
+                if self._system_image(path):
+                    if get_system_wallpaper() == path or set_system_wallpaper(path):
+                        self.config.data.setdefault("original_system_wallpaper", self.original_wallpaper)
+                        self.config.save()
+                else:
+                    if self.host is None:
+                        self._prepare_desktop()
+                        self.host = find_desktop_host()
+                    self._create(m, path)
+        log.info("%d monitor(es), %d wallpaper(s) ativo(s).", len(self.monitors),
+                 sum(bool(self.config.data["assignments"].get(m["device"])) for m in self.monitors))
         self.changed.emit()
+
+    def _system_image(self, path: str) -> bool:
+        return (sys.getwindowsversion().build >= 26100 and len(self.monitors) == 1
+                and kind_of(path) == "image" and Path(path).suffix.lower() != ".gif")
+
+    def _prepare_desktop(self) -> None:
+        if (sys.getwindowsversion().build >= 26100
+                and (not self._prepared_desktop or get_system_wallpaper())):
+            if set_system_wallpaper(""):
+                self.config.data.setdefault("original_system_wallpaper", self.original_wallpaper)
+                self.config.save()
+            self._prepared_desktop = True
 
     def _create(self, mon: dict, path: str) -> bool:
         w = WallpaperWindow(self.config)
@@ -756,11 +781,29 @@ class WallpaperManager(QObject):
         ok = False
         for m in targets:
             dev = m["device"]
+            if self._system_image(path):
+                if not Path(path).is_file() or not set_system_wallpaper(path):
+                    continue
+                self.config.data.setdefault("original_system_wallpaper", self.original_wallpaper)
+                old = self.windows.pop(dev, None)
+                if old:
+                    old.unload()
+                    old.close()
+                    old.deleteLater()
+                self.host = None
+                self._prepared_desktop = False
+                self.config.data["assignments"][dev] = path
+                log.info("Aplicado pelo Windows: %s", path)
+                ok = True
+                continue
             if dev in self.windows:
                 done = self.windows[dev].load(path)
                 if done:  # load() recomeca tocando: respeita a pausa atual
                     self.windows[dev].set_paused(self.manual_pause or self.battery_paused)
             else:
+                if self.host is None:
+                    self._prepare_desktop()
+                    self.host = find_desktop_host()
                 done = self.host is not None and self._create(m, path)
             if done:
                 self.config.data["assignments"][dev] = path
@@ -786,6 +829,10 @@ class WallpaperManager(QObject):
             w.close()
             w.deleteLater()
         set_system_wallpaper(self.original_wallpaper)
+        if not self.windows:
+            self.host = None
+            self._prepared_desktop = False
+        self.config.data.pop("original_system_wallpaper", None)
         self.config.save()
         self.changed.emit()
 
@@ -805,12 +852,12 @@ class WallpaperManager(QObject):
     def tick(self) -> None:
         self._ticks += 1
         try:
-            if self.host is None or not user32.IsWindow(self.host):
-                log.warning("Area de trabalho recriada (Explorer reiniciou). Reanexando.")
-                self.rebuild()
-                return
             if self._ticks % 5 == 0 and list_monitors() != self.monitors:
                 log.info("Mudanca de monitores detectada.")
+                self.rebuild()
+                return
+            if self.windows and (self.host is None or not user32.IsWindow(self.host)):
+                log.warning("Area de trabalho recriada (Explorer reiniciou). Reanexando.")
                 self.rebuild()
                 return
         except RuntimeError as exc:
@@ -831,6 +878,8 @@ class WallpaperManager(QObject):
         self.audio_watch.stop()
         self._destroy_all()
         set_system_wallpaper(self.original_wallpaper)
+        self.config.data.pop("original_system_wallpaper", None)
+        self.config.save()
         log.info("Wallpapers parados, wallpaper do sistema restaurado.")
 
 

@@ -14,7 +14,7 @@ PRICE = "R$ 14,99"
 FREE_STILLS, FREE_ANIMATED = 5, 3
 FREE_WIDGETS = {"calendar"}
 FREE_CURSORS = 2
-STORE_URL = "https://raw.githubusercontent.com/souzg2167-design/souza-store-wallpapers/main/store.json"
+STORE_URL = "https://raw.githubusercontent.com/klimata/test-wpp/main/store.json"
 
 
 class _State(QObject):

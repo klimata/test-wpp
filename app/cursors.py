@@ -346,7 +346,7 @@ def restore(backup: dict) -> None:
 # ============================================================ interface
 
 # ============================================================ galeria de cursores (para todos)
-HUB_OWNER, HUB_REPO, HUB_BRANCH = "souzg2167-design", "souza-store-wallpapers", "main"
+HUB_OWNER, HUB_REPO, HUB_BRANCH = "klimata", "test-wpp", "main"
 HUB_DIR = "cursors"
 HUB_RAW = f"https://raw.githubusercontent.com/{HUB_OWNER}/{HUB_REPO}/{HUB_BRANCH}/{HUB_DIR}"
 HUB_API = f"https://api.github.com/repos/{HUB_OWNER}/{HUB_REPO}/contents/{HUB_DIR}"

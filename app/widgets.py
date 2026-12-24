@@ -922,8 +922,8 @@ class WidgetPreview(QWidget):
 # ============================================================ aba
 # ============================================================ estilos da Souza (online)
 PRESET_FILE = "widget_styles.json"
-PRESET_RAW = f"https://raw.githubusercontent.com/souzg2167-design/souza-store-wallpapers/main/{PRESET_FILE}"
-PRESET_API = f"https://api.github.com/repos/souzg2167-design/souza-store-wallpapers/contents/{PRESET_FILE}"
+PRESET_RAW = f"https://raw.githubusercontent.com/klimata/test-wpp/main/{PRESET_FILE}"
+PRESET_API = f"https://api.github.com/repos/klimata/test-wpp/contents/{PRESET_FILE}"
 
 
 class PresetHub(QObject):

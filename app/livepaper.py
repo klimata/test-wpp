@@ -67,7 +67,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "5.7.1"
+APP_VERSION = "5.7.2"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -79,8 +79,8 @@ BUNDLED_DIR = Path(__file__).with_name("wallpapers")
 GALLERY_DIR = APP_DIR / "galeria"
 ENHANCED_DIR = APP_DIR / "melhorados"
 GALLERY_CACHE = APP_DIR / "galeria_v2.json"
-GALLERY_OWNER = "souzg2167-design"
-GALLERY_REPO = "souza-store-wallpapers"
+GALLERY_OWNER = "klimata"
+GALLERY_REPO = "test-wpp"
 GALLERY_BRANCH = "main"
 GALLERY_RAW = f"https://raw.githubusercontent.com/{GALLERY_OWNER}/{GALLERY_REPO}/{GALLERY_BRANCH}"
 ADMIN_PATH = APP_DIR / "admin.bin"

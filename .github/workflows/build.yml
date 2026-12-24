@@ -1,0 +1,65 @@
+name: build-exe
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Build
+        id: build
+        shell: bash
+        env:
+          SP_CONTENT_KEY: ${{ secrets.SP_CONTENT_KEY }}
+        run: |
+          set -o pipefail
+          mkdir -p out dist
+          {
+            set -ex
+            python -m pip install --upgrade pip nuitka ordered-set zstandard PySide6 cryptography
+            python -m pip install psutil numpy PyAudioWPatch winrt-runtime winrt-Windows.Media.Control winrt-Windows.Foundation || echo "widgets: dependencias opcionais falharam"
+            python tools/make_key_module.py app/_sp_key.py
+            cd app
+            MODS=""
+            for m in gallery_admin monitor_setup license home_ui ui_v3 splash enhance scenes widgets cursors taskbar dock perf admin_page tier tour vault _sp_key; do MODS="$MODS --include-module=$m"; done
+            python -m nuitka --standalone --assume-yes-for-downloads --enable-plugin=pyside6 \
+              --include-qt-plugins=multimedia --windows-console-mode=disable --windows-icon-from-ico=icon.ico \
+              --include-data-dir=assets=assets --include-data-files=icon.ico=icon.ico \
+              --include-package=winrt --include-module=psutil --include-module=pyaudiowpatch $MODS \
+              --nofollow-import-to=tkinter --python-flag=no_docstrings \
+              --output-dir=build --output-filename=SouzaPaper.exe livepaper.py
+            rm -rf dist/SouzaPaper && mkdir -p dist && mv build/livepaper.dist dist/SouzaPaper
+            rm -f _sp_key.py
+            cd ..
+            python tools/write_manifest.py app/dist/SouzaPaper
+            cd app
+            ls dist/SouzaPaper
+            MK="/c/Program Files (x86)/NSIS/makensis.exe"
+            [ -f "$MK" ] || { choco install nsis -y --no-progress; }
+            [ -f "$MK" ] || MK="$(command -v makensis)"
+            "$MK" installer.nsi
+            cd ..
+            cp dist/*.exe out/
+            cp dist/*.exe out/SouzaPaper-Setup.exe
+          } 2>&1 | tee out/build.log
+      - name: Publish release
+        if: success()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete instalador --yes --cleanup-tag || true
+          gh release create instalador out/* --title "SouzaPaper - Instalador" \
+            --notes "Baixe o SouzaPaper Setup e dê dois cliques para instalar. Build ${GITHUB_SHA::7}." --latest
+      - name: Publish build log (falha)
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete build-log --yes --cleanup-tag || true
+          gh release create build-log out/build.log --title "Log do build que falhou" --notes "Build ${GITHUB_SHA::7}" --prerelease --latest=false

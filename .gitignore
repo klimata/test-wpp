@@ -1,0 +1,9 @@
+*.tmp
+__pycache__/
+app/_sp_key.py
+*.pem
+*.env
+app/build/
+app/dist/
+dist/
+out/

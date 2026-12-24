@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "styles": [
+    {
+      "id": "estilo-souza",
+      "name": "Estilo Souza",
+      "desc": "O layout favorito da Souza Store",
+      "cfg": {
+        "style": "minimal",
+        "color": "",
+        "accent": "",
+        "font": "",
+        "opacity": 90,
+        "outline": 1,
+        "lang": "en",
+        "items": {
+          "minimal": {
+            "day": {
+              "on": true,
+              "x": 0.523,
+              "y": 0.125,
+              "s": 1.0
+            },
+            "clock": {
+              "on": true,
+              "x": 0.128,
+              "y": 0.665,
+              "s": 1.0
+            },
+            "media": {
+              "on": false
+            },
+            "weather": {
+              "on": true,
+              "x": 0.745,
+              "y": 0.73,
+              "s": 1.0
+            },
+            "system": {
+              "on": true,
+              "x": 0.764,
+              "y": 0.84,
+              "s": 1.0
+            },
+            "calendar": {
+              "on": true,
+              "x": 0.912,
+              "y": 0.8,
+              "s": 1.0
+            },
+            "note": {
+              "on": true,
+              "x": 0.119,
+              "y": 0.81,
+              "s": 1.0
+            }
+          }
+        }
+      }
+    }
+  ]
+}

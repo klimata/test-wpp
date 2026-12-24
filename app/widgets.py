@@ -649,8 +649,7 @@ class DesktopOverlay(QWidget):
     """Janela transparente no fundo do monitor; so os widgets recebem clique."""
 
     def __init__(self, data: WidgetData, screen, cfg_get):
-        super().__init__(None, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnBottomHint
-                         | Qt.WindowDoesNotAcceptFocus)
+        super().__init__(None, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_NoSystemBackground)
@@ -663,6 +662,7 @@ class DesktopOverlay(QWidget):
         # Win+D ("mostrar area de trabalho") esconde janelas comuns: os widgets ficam presos a area de trabalho
         self._guard = QTimer(self, interval=800)
         self._guard.timeout.connect(self._keep_on_desktop)
+        self._desktop_topmost = False
 
     def showEvent(self, e) -> None:
         super().showEvent(e)
@@ -697,7 +697,7 @@ class DesktopOverlay(QWidget):
             log.debug("Widgets: nao prendeu na area de trabalho: %s", exc)
 
     def _keep_on_desktop(self) -> None:
-        if sys.platform != "win32" or not self.isVisible():
+        if sys.platform != "win32":
             return
         try:
             u = ctypes.windll.user32
@@ -705,6 +705,21 @@ class DesktopOverlay(QWidget):
             if u.IsIconic(h) or not u.IsWindowVisible(h):
                 u.ShowWindow(h, 4)  # SW_SHOWNOACTIVATE
                 self._pin_to_desktop()
+            fg = u.GetForegroundWindow()
+            cls = ctypes.create_unicode_buffer(64)
+            u.GetClassNameW(ctypes.c_void_p(fg), cls, len(cls))
+            desktop = cls.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd")
+            if desktop != self._desktop_topmost:
+                u.SetWindowPos(h, ctypes.c_void_p(-1 if desktop else -2), 0, 0, 0, 0,
+                               0x0001 | 0x0002 | 0x0010)  # sem mover, redimensionar ou ativar
+                self._desktop_topmost = desktop
+            if not desktop:
+                progman = u.FindWindowW("Progman", None)
+                u.GetWindow.restype = ctypes.c_void_p
+                before = u.GetWindow(ctypes.c_void_p(progman), 3) if progman else None
+                if before and before != int(self.winId()):
+                    u.SetWindowPos(h, ctypes.c_void_p(before), 0, 0, 0, 0,
+                                   0x0001 | 0x0002 | 0x0010)
         except Exception:  # noqa: BLE001
             pass
 
